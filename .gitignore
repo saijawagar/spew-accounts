@@ -1,0 +1,9 @@
+target/
+dependency-reduced-pom.xml
+*.db
+*.db-wal
+*.db-shm
+data/
+backups/
+.idea/
+*.iml

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=SPEW Workshop Accounts
+Comment=Offline workshop and family accounts for Sri Periyandavar Engineering Works
+Exec=java -jar /opt/spew-accounts/spew-accounts.jar
+Terminal=false
+Categories=Office;Finance;
