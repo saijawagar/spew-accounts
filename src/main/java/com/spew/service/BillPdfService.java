@@ -25,6 +25,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -91,6 +92,81 @@ public class BillPdfService {
                 }
                 conn.commit();
                 return billId;
+            } catch (SQLException ex) {
+                conn.rollback();
+                throw ex;
+            }
+        }
+    }
+
+    public BillRequest loadBill(long billId) throws SQLException {
+        String sql = """
+            SELECT b.kind, b.number, b.date, b.party_id, COALESCE(p.name, ''), COALESCE(p.phone, ''), b.job_id
+            FROM bill b
+            LEFT JOIN party p ON p.id = b.party_id
+            WHERE b.id = ?
+            """;
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, billId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new SQLException("Bill not found: " + billId);
+                }
+                String kind = rs.getString(1);
+                String number = rs.getString(2);
+                String dateIso = rs.getString(3);
+                long pid = rs.getLong(4);
+                Long partyId = rs.wasNull() ? null : pid;
+                String custName = rs.getString(5);
+                String custPhone = rs.getString(6);
+                long jid = rs.getLong(7);
+                Long jobId = rs.wasNull() ? null : jid;
+
+                List<LineItem> items = new ArrayList<>();
+                try (PreparedStatement ips = conn.prepareStatement(
+                        "SELECT description, rate_paise FROM bill_item WHERE bill_id = ? ORDER BY id")) {
+                    ips.setLong(1, billId);
+                    try (ResultSet irs = ips.executeQuery()) {
+                        while (irs.next()) {
+                            items.add(new LineItem(irs.getString(1), irs.getLong(2)));
+                        }
+                    }
+                }
+                return new BillRequest(kind, number, dateIso, partyId, custName, custPhone, jobId, items);
+            }
+        }
+    }
+
+    public void updateInDatabase(long billId, BillRequest req) throws SQLException {
+        try (Connection conn = db.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE bill SET number = ?, date = ?, party_id = ?, job_id = ?, kind = ? WHERE id = ?")) {
+                    ps.setString(1, req.number());
+                    ps.setString(2, req.dateIso());
+                    if (req.partyId() == null) ps.setNull(3, Types.INTEGER); else ps.setLong(3, req.partyId());
+                    if (req.jobId() == null) ps.setNull(4, Types.INTEGER); else ps.setLong(4, req.jobId());
+                    ps.setString(5, req.kind());
+                    ps.setLong(6, billId);
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement del = conn.prepareStatement("DELETE FROM bill_item WHERE bill_id = ?")) {
+                    del.setLong(1, billId);
+                    del.executeUpdate();
+                }
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "INSERT INTO bill_item (bill_id, description, quantity, rate_paise) VALUES (?, ?, 1, ?)")) {
+                    for (LineItem item : req.items()) {
+                        ps.setLong(1, billId);
+                        ps.setString(2, item.description());
+                        ps.setLong(3, item.amountPaise());
+                        ps.addBatch();
+                    }
+                    ps.executeBatch();
+                }
+                conn.commit();
             } catch (SQLException ex) {
                 conn.rollback();
                 throw ex;
@@ -273,9 +349,9 @@ public class BillPdfService {
             bankCell.setPadding(10);
             bankCell.addElement(new Paragraph("BANK DETAILS", new Font(Font.HELVETICA, 9, Font.BOLD, NAVY)));
             bankCell.addElement(new Paragraph("Account name:   SRI PERIYANDAVAR ENGINEERING WORKS", infoBold));
-            bankCell.addElement(new Paragraph("Account no.:    326110100007910", infoFont));
+            bankCell.addElement(new Paragraph("Account no.:    120043261891", infoFont));
             bankCell.addElement(new Paragraph("IFSC:           CNRB0003261", infoFont));
-            bankCell.addElement(new Paragraph("Bank:           Canara Bank", infoFont));
+            bankCell.addElement(new Paragraph("Bank:           Canara Bank (Padianallur, Red Hills)", infoFont));
 
             PdfPCell sigCell = new PdfPCell();
             sigCell.setBorder(Rectangle.NO_BORDER);

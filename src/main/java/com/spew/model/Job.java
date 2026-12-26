@@ -1,5 +1,7 @@
 package com.spew.model;
 
+import java.time.LocalDate;
+
 public class Job {
     private long id;
     private long partyId;
@@ -41,6 +43,17 @@ public class Job {
     public void setCompletedDate(String completedDate) { this.completedDate = completedDate; }
     public String getNotes() { return notes; }
     public void setNotes(String notes) { this.notes = notes; }
+
+    /**
+     * Returns true if the job is not completed, or was completed within {@code daysAfterCompletion} days of {@code today}.
+     */
+    public boolean isVisibleWithinDays(int daysAfterCompletion, LocalDate today) {
+        if (status != JobStatus.COMPLETED || completedDate == null || completedDate.isBlank()) {
+            return true;
+        }
+        LocalDate done = LocalDate.parse(completedDate);
+        return !today.isAfter(done.plusDays(daysAfterCompletion));
+    }
 
     @Override
     public String toString() {

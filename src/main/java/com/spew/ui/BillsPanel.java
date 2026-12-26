@@ -29,17 +29,23 @@ import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.File;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Quotation and Bill generator using the sample designs on pages 5-6 of the spec.
+ * - Completed jobs remain available to link for 1 week (7 days) after completion.
+ * - Quotations can be created for the same customer for any new/different work.
+ * - Saved Bills and Quotations can be reopened, edited (recalculating total), and re-exported.
  */
 public class BillsPanel extends JPanel {
 
@@ -48,6 +54,8 @@ public class BillsPanel extends JPanel {
     private final JobDao jobDao;
     private final BillPdfService pdfService;
     private final DefaultTableModel historyModel;
+    private final JTable historyTable;
+    private final List<Long> savedBillIds = new ArrayList<>();
 
     public BillsPanel(Database db, PartyDao partyDao, JobDao jobDao) {
         this.db = db;
@@ -66,8 +74,8 @@ public class BillsPanel extends JPanel {
         quotationBtn.setPreferredSize(new Dimension(240, 80));
         billBtn.setPreferredSize(new Dimension(240, 80));
 
-        quotationBtn.addActionListener(e -> openEditor("QUOTATION"));
-        billBtn.addActionListener(e -> openEditor("BILL"));
+        quotationBtn.addActionListener(e -> openEditor("QUOTATION", null));
+        billBtn.addActionListener(e -> openEditor("BILL", null));
 
         btnPanel.add(quotationBtn);
         btnPanel.add(billBtn);
@@ -77,11 +85,28 @@ public class BillsPanel extends JPanel {
                 new String[]{"Type", "No.", "Date", "Customer", "Total (₹)"}, 0) {
             @Override public boolean isCellEditable(int r, int c) { return false; }
         };
-        JTable table = new JTable(historyModel);
-        UiHelpers.styleTable(table);
-        JPanel histPanel = new JPanel(new BorderLayout());
-        histPanel.setBorder(BorderFactory.createTitledBorder("Saved Quotations & Bills"));
-        histPanel.add(new JScrollPane(table), BorderLayout.CENTER);
+        historyTable = new JTable(historyModel);
+        UiHelpers.styleTable(historyTable);
+        historyTable.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    editSelectedBill();
+                }
+            }
+        });
+
+        JPanel histPanel = new JPanel(new BorderLayout(6, 6));
+        histPanel.setBorder(BorderFactory.createTitledBorder("Saved Quotations & Bills (double-click or select to edit)"));
+        histPanel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
+
+        JPanel histActions = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        JButton editBtn = new JButton("Edit Selected / Re-generate PDF");
+        editBtn.setFont(UiHelpers.FONT_BASE);
+        editBtn.addActionListener(e -> editSelectedBill());
+        histActions.add(editBtn);
+        histPanel.add(histActions, BorderLayout.SOUTH);
+
         add(histPanel, BorderLayout.CENTER);
 
         refresh();
@@ -89,8 +114,9 @@ public class BillsPanel extends JPanel {
 
     public void refresh() {
         historyModel.setRowCount(0);
+        savedBillIds.clear();
         String sql = """
-            SELECT b.kind, b.number, b.date, COALESCE(p.name, ''), COALESCE(SUM(bi.rate_paise * bi.quantity), 0)
+            SELECT b.id, b.kind, b.number, b.date, COALESCE(p.name, ''), COALESCE(SUM(bi.rate_paise * bi.quantity), 0)
             FROM bill b
             LEFT JOIN party p ON p.id = b.party_id
             LEFT JOIN bill_item bi ON bi.bill_id = b.id
@@ -101,12 +127,13 @@ public class BillsPanel extends JPanel {
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
+                savedBillIds.add(rs.getLong(1));
                 historyModel.addRow(new Object[]{
-                        rs.getString(1),
                         rs.getString(2),
-                        Dates.toDisplay(rs.getString(3)),
-                        rs.getString(4),
-                        Money.format(rs.getLong(5))
+                        rs.getString(3),
+                        Dates.toDisplay(rs.getString(4)),
+                        rs.getString(5),
+                        Money.format(rs.getLong(6))
                 });
             }
         } catch (SQLException ex) {
@@ -114,10 +141,27 @@ public class BillsPanel extends JPanel {
         }
     }
 
-    private void openEditor(String kind) {
+    private void editSelectedBill() {
+        int row = historyTable.getSelectedRow();
+        if (row < 0 || row >= savedBillIds.size()) {
+            UiHelpers.showInfo(this, "Select a saved Quotation or Bill first.");
+            return;
+        }
+        long billId = savedBillIds.get(row);
+        try {
+            BillPdfService.BillRequest existing = pdfService.loadBill(billId);
+            openEditor(existing.kind(), billId);
+        } catch (SQLException ex) {
+            UiHelpers.showError(this, "Could not load saved bill: " + ex.getMessage());
+        }
+    }
+
+    private void openEditor(String kind, Long existingBillId) {
         JFrame owner = (JFrame) SwingUtilities.getWindowAncestor(this);
-        JDialog dlg = new JDialog(owner, "QUOTATION".equals(kind) ? "Create Quotation PDF" : "Create Bill PDF", true);
-        dlg.setSize(760, 560);
+        boolean isEdit = existingBillId != null;
+        String titlePrefix = isEdit ? "Edit " : "Create ";
+        JDialog dlg = new JDialog(owner, titlePrefix + ("QUOTATION".equals(kind) ? "Quotation PDF" : "Bill PDF"), true);
+        dlg.setSize(780, 580);
         dlg.setLocationRelativeTo(owner);
 
         JPanel root = new JPanel(new BorderLayout(10, 10));
@@ -130,9 +174,13 @@ public class BillsPanel extends JPanel {
 
         List<String> partyNames = List.of();
         List<Job> jobs = List.of();
+        BillPdfService.BillRequest existingReq = null;
         try {
             partyNames = partyDao.findAll().stream().map(Party::getName).toList();
             jobs = jobDao.findAll();
+            if (isEdit) {
+                existingReq = pdfService.loadBill(existingBillId);
+            }
         } catch (SQLException ignored) {}
 
         JComboBox<String> nameCombo = UiHelpers.createAutocompleteCombo(partyNames);
@@ -141,7 +189,15 @@ public class BillsPanel extends JPanel {
         JTextField dateField = new JTextField(Dates.todayDisplay(), 10);
         JComboBox<Job> jobCombo = new JComboBox<>();
         jobCombo.addItem(null);
-        for (Job j : jobs) jobCombo.addItem(j);
+
+        LocalDate today = LocalDate.now();
+        Long existingJobId = existingReq != null ? existingReq.jobId() : null;
+        for (Job j : jobs) {
+            // Keep completed jobs available for 1 week (7 days) for Bill generation, or if already linked to this bill
+            if (j.isVisibleWithinDays(7, today) || (existingJobId != null && j.getId() == existingJobId)) {
+                jobCombo.addItem(j);
+            }
+        }
 
         UiHelpers.setLargeFont(phoneField, noField, dateField, jobCombo);
 
@@ -162,51 +218,99 @@ public class BillsPanel extends JPanel {
         root.add(form, BorderLayout.NORTH);
 
         DefaultTableModel itemsModel = new DefaultTableModel(new String[]{"Description", "Amount (₹)"}, 0);
-        itemsModel.addRow(new Object[]{"", ""});
+        if (existingReq != null && !existingReq.items().isEmpty()) {
+            nameCombo.setSelectedItem(existingReq.customerName());
+            phoneField.setText(existingReq.customerPhone());
+            noField.setText(existingReq.number());
+            dateField.setText(Dates.toDisplay(existingReq.dateIso()));
+            if (existingReq.jobId() != null) {
+                for (int i = 0; i < jobCombo.getItemCount(); i++) {
+                    Job j = jobCombo.getItemAt(i);
+                    if (j != null && j.getId() == existingReq.jobId()) {
+                        jobCombo.setSelectedIndex(i);
+                        break;
+                    }
+                }
+            }
+            for (BillPdfService.LineItem it : existingReq.items()) {
+                itemsModel.addRow(new Object[]{it.description(), Money.formatPlain(it.amountPaise())});
+            }
+        } else {
+            itemsModel.addRow(new Object[]{"", ""});
+        }
+
         JTable itemsTable = new JTable(itemsModel);
         UiHelpers.styleTable(itemsTable);
         itemsTable.getColumnModel().getColumn(0).setPreferredWidth(460);
+
+        JLabel liveTotalLabel = new JLabel("Total: ₹0.00");
+        liveTotalLabel.setFont(UiHelpers.FONT_BOLD);
+        liveTotalLabel.setForeground(UiHelpers.ACCENT_BLUE);
+
+        Runnable recalcTotal = () -> {
+            long sum = 0;
+            for (int i = 0; i < itemsModel.getRowCount(); i++) {
+                String amtStr = String.valueOf(itemsModel.getValueAt(i, 1)).trim();
+                if (!amtStr.isBlank()) {
+                    try {
+                        sum += Money.parsePaise(amtStr);
+                    } catch (Exception ignored) {}
+                }
+            }
+            liveTotalLabel.setText("Total: " + Money.format(sum) + "   (" + BillPdfService.toIndianWords(sum) + ")");
+        };
+        itemsModel.addTableModelListener(e -> recalcTotal.run());
+        recalcTotal.run();
 
         JPanel center = new JPanel(new BorderLayout(6, 6));
         center.setBorder(BorderFactory.createTitledBorder("Items (No costs or profit are shown on the PDF)"));
         center.add(new JScrollPane(itemsTable), BorderLayout.CENTER);
 
-        JPanel itemBtns = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        JPanel itemBtns = new JPanel(new BorderLayout());
+        JPanel leftItemBtns = new JPanel(new FlowLayout(FlowLayout.LEFT));
         JButton addRowBtn = new JButton("+ Add Line");
         JButton removeRowBtn = new JButton("Remove Line");
         UiHelpers.setLargeFont(addRowBtn, removeRowBtn);
         addRowBtn.addActionListener(e -> itemsModel.addRow(new Object[]{"", ""}));
         removeRowBtn.addActionListener(e -> {
+            if (itemsTable.isEditing()) itemsTable.getCellEditor().stopCellEditing();
             int r = itemsTable.getSelectedRow();
-            if (r >= 0 && itemsModel.getRowCount() > 1) itemsModel.removeRow(r);
+            if (r >= 0 && itemsModel.getRowCount() > 1) {
+                itemsModel.removeRow(r);
+                recalcTotal.run();
+            }
         });
-        itemBtns.add(addRowBtn);
-        itemBtns.add(removeRowBtn);
+        leftItemBtns.add(addRowBtn);
+        leftItemBtns.add(removeRowBtn);
+        itemBtns.add(leftItemBtns, BorderLayout.WEST);
+        itemBtns.add(liveTotalLabel, BorderLayout.EAST);
         center.add(itemBtns, BorderLayout.SOUTH);
         root.add(center, BorderLayout.CENTER);
 
         jobCombo.addActionListener(e -> {
             Job j = (Job) jobCombo.getSelectedItem();
-            if (j != null) {
+            if (j != null && !isEdit) {
                 nameCombo.setSelectedItem(j.getPartyName());
                 if (itemsModel.getRowCount() == 1 && itemsModel.getValueAt(0, 0).toString().isBlank()) {
                     String desc = j.getTitle() + (j.getSize() != null && !j.getSize().isBlank() ? " (" + j.getSize() + ")" : "");
                     itemsModel.setValueAt(desc, 0, 0);
                     itemsModel.setValueAt(Money.formatPlain(j.getQuotedAmountPaise()), 0, 1);
+                    recalcTotal.run();
                 }
             }
         });
 
         JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 4));
         JButton cancelBtn = new JButton("Cancel");
-        JButton savePdfBtn = new JButton("Save & Generate PDF");
-        UiHelpers.setLargeFont(cancelBtn, savePdfBtn);
+        JButton saveOnlyBtn = new JButton(isEdit ? "Update & Save" : "Save Only");
+        JButton savePdfBtn = new JButton(isEdit ? "Update & Generate PDF" : "Save & Generate PDF");
+        UiHelpers.setLargeFont(cancelBtn, saveOnlyBtn, savePdfBtn);
         bottom.add(cancelBtn);
+        bottom.add(saveOnlyBtn);
         bottom.add(savePdfBtn);
         root.add(bottom, BorderLayout.SOUTH);
 
-        cancelBtn.addActionListener(e -> dlg.dispose());
-        savePdfBtn.addActionListener(e -> {
+        java.util.function.Consumer<Boolean> saveAction = generatePdf -> {
             if (itemsTable.isEditing()) itemsTable.getCellEditor().stopCellEditing();
             String custName = UiHelpers.getComboText(nameCombo);
             if (custName.isBlank()) {
@@ -233,6 +337,9 @@ public class BillsPanel extends JPanel {
                 }
 
                 Party party = partyDao.findOrCreate(custName, "Customer");
+                party.setPhone(phoneField.getText().trim());
+                partyDao.update(party);
+
                 Job selectedJob = (Job) jobCombo.getSelectedItem();
                 String num = noField.getText().trim().isBlank() ? "1" : noField.getText().trim();
 
@@ -241,25 +348,40 @@ public class BillsPanel extends JPanel {
                         selectedJob == null ? null : selectedJob.getId(), lineItems
                 );
 
-                JFileChooser fc = new JFileChooser();
-                String prefix = "QUOTATION".equals(kind) ? "Quotation-" : "Bill-";
-                fc.setSelectedFile(new File(prefix + num + ".pdf"));
-                if (fc.showSaveDialog(dlg) != JFileChooser.APPROVE_OPTION) return;
-
-                Path outPath = fc.getSelectedFile().toPath();
-                if (!outPath.toString().toLowerCase().endsWith(".pdf")) {
-                    outPath = Path.of(outPath + ".pdf");
+                Path outPath = null;
+                if (generatePdf) {
+                    JFileChooser fc = new JFileChooser();
+                    String prefix = "QUOTATION".equals(kind) ? "Quotation-" : "Bill-";
+                    fc.setSelectedFile(new File(prefix + num + ".pdf"));
+                    if (fc.showSaveDialog(dlg) != JFileChooser.APPROVE_OPTION) return;
+                    outPath = fc.getSelectedFile().toPath();
+                    if (!outPath.toString().toLowerCase().endsWith(".pdf")) {
+                        outPath = Path.of(outPath + ".pdf");
+                    }
                 }
 
-                pdfService.saveToDatabase(req);
-                pdfService.generatePdf(req, outPath);
+                if (isEdit) {
+                    pdfService.updateInDatabase(existingBillId, req);
+                } else {
+                    pdfService.saveToDatabase(req);
+                }
+
+                if (outPath != null) {
+                    pdfService.generatePdf(req, outPath);
+                    UiHelpers.showInfo(dlg, "Saved PDF to:\n" + outPath);
+                } else {
+                    UiHelpers.showInfo(dlg, "Saved changes.");
+                }
                 refresh();
-                UiHelpers.showInfo(dlg, "Saved PDF to:\n" + outPath);
                 dlg.dispose();
             } catch (Exception ex) {
-                UiHelpers.showError(dlg, "Error creating PDF: " + ex.getMessage());
+                UiHelpers.showError(dlg, "Error saving: " + ex.getMessage());
             }
-        });
+        };
+
+        cancelBtn.addActionListener(e -> dlg.dispose());
+        saveOnlyBtn.addActionListener(e -> saveAction.accept(false));
+        savePdfBtn.addActionListener(e -> saveAction.accept(true));
 
         dlg.setContentPane(root);
         dlg.setVisible(true);

@@ -192,8 +192,27 @@ class AccountsTest {
                 "BILL", "B-01", "2026-12-26", customer.getId(), "Dhillip Shed", "9876543210", job.getId(),
                 java.util.List.of(new BillPdfService.LineItem("Shed Welding Work", 5500000L))
         );
+        long bId = billPdfService.saveToDatabase(bReq);
+        BillPdfService.BillRequest updatedBReq = new BillPdfService.BillRequest(
+                "BILL", "B-01", "2026-12-26", customer.getId(), "Dhillip Shed", "9876543210", job.getId(),
+                java.util.List.of(
+                        new BillPdfService.LineItem("Shed Welding Work", 5500000L),
+                        new BillPdfService.LineItem("Extra Paint", 250000L)
+                )
+        );
+        billPdfService.updateInDatabase(bId, updatedBReq);
+        BillPdfService.BillRequest reloaded = billPdfService.loadBill(bId);
+        assertEquals(2, reloaded.items().size());
+        assertEquals(5750000L, reloaded.items().stream().mapToLong(BillPdfService.LineItem::amountPaise).sum());
+
         Path bPdf = tempDir.resolve("bill.pdf");
-        billPdfService.generatePdf(bReq, bPdf);
+        billPdfService.generatePdf(reloaded, bPdf);
         assertTrue(Files.size(bPdf) > 0);
+
+        // Completed job visibility: 2 days for Day Book, 7 days for Bill generation
+        assertTrue(job.isVisibleWithinDays(2, java.time.LocalDate.of(2026, 12, 22)));
+        assertFalse(job.isVisibleWithinDays(2, java.time.LocalDate.of(2026, 12, 23)));
+        assertTrue(job.isVisibleWithinDays(7, java.time.LocalDate.of(2026, 12, 27)));
+        assertFalse(job.isVisibleWithinDays(7, java.time.LocalDate.of(2026, 12, 28)));
     }
 }

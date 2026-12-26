@@ -181,8 +181,11 @@ public class DayBookPanel extends JPanel {
             jobCombo.removeAllItems();
             jobCombo.addItem(new JobItem(null));
             if (ws == Workspace.OFFICE) {
+                java.time.LocalDate today = java.time.LocalDate.now();
                 for (Job j : jobDao.findAll()) {
-                    jobCombo.addItem(new JobItem(j));
+                    if (j.isVisibleWithinDays(2, today)) {
+                        jobCombo.addItem(new JobItem(j));
+                    }
                 }
                 if (lastJob != null) {
                     for (int i = 0; i < jobCombo.getItemCount(); i++) {
