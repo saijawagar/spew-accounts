@@ -220,6 +220,21 @@ public class Database {
                 );
             """);
 
+            st.execute("""
+                CREATE TABLE IF NOT EXISTS shop_ledger (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date TEXT NOT NULL,
+                    party_id INTEGER NOT NULL REFERENCES party(id),
+                    tx_type TEXT NOT NULL,
+                    amount_paise INTEGER NOT NULL,
+                    paid_from TEXT,
+                    account_id INTEGER REFERENCES account(id),
+                    entry_id INTEGER REFERENCES entry(id) ON DELETE SET NULL,
+                    job_id INTEGER REFERENCES job(id) ON DELETE SET NULL,
+                    note TEXT DEFAULT ''
+                );
+            """);
+
             st.execute("CREATE INDEX IF NOT EXISTS idx_entry_ws_date ON entry(workspace, date);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_entry_job ON entry(job_id);");
             st.execute("CREATE INDEX IF NOT EXISTS idx_entry_party ON entry(party_id);");

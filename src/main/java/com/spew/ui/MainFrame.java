@@ -4,6 +4,7 @@ import com.spew.dao.AccountDao;
 import com.spew.dao.CategoryDao;
 import com.spew.dao.EntryDao;
 import com.spew.dao.JobDao;
+import com.spew.dao.MaterialShopDao;
 import com.spew.dao.PartyDao;
 import com.spew.dao.SmallWorkDao;
 import com.spew.db.Database;
@@ -36,6 +37,7 @@ public class MainFrame extends JFrame {
     private final CashTallyPanel cashTallyPanel;
     private final JobsPanel jobsPanel;
     private final SmallWorksPanel smallWorksPanel;
+    private final MaterialShopPanel materialShopPanel;
     private final PartiesPanel partiesPanel;
     private final BillsPanel billsPanel;
     private final ReportsPanel reportsPanel;
@@ -54,6 +56,7 @@ public class MainFrame extends JFrame {
         JobDao jobDao = new JobDao(db);
         EntryDao entryDao = new EntryDao(db);
         SmallWorkDao smallWorkDao = new SmallWorkDao(db);
+        MaterialShopDao materialShopDao = new MaterialShopDao(db);
         ReportService reportService = new ReportService(db);
         this.backupService = new BackupService(db);
 
@@ -64,6 +67,7 @@ public class MainFrame extends JFrame {
         cashTallyPanel = new CashTallyPanel(accountDao, onDataChanged);
         jobsPanel = new JobsPanel(accountDao, jobDao, partyDao, categoryDao, entryDao, onDataChanged);
         smallWorksPanel = new SmallWorksPanel(accountDao, smallWorkDao, onDataChanged);
+        materialShopPanel = new MaterialShopPanel(accountDao, materialShopDao, partyDao, jobDao, onDataChanged);
         partiesPanel = new PartiesPanel(partyDao, entryDao);
         billsPanel = new BillsPanel(db, partyDao, jobDao);
         reportsPanel = new ReportsPanel(reportService, accountDao, partyDao, categoryDao, entryDao, onDataChanged);
@@ -154,6 +158,7 @@ public class MainFrame extends JFrame {
         if (currentWorkspace == Workspace.OFFICE) {
             tabs.addTab("Jobs", jobsPanel);
             tabs.addTab("Small Works", smallWorksPanel);
+            tabs.addTab("Material Shops", materialShopPanel);
         }
         tabs.addTab("Parties", partiesPanel);
         if (currentWorkspace == Workspace.OFFICE) {
@@ -176,6 +181,7 @@ public class MainFrame extends JFrame {
         if (currentWorkspace == Workspace.OFFICE) {
             jobsPanel.refresh();
             smallWorksPanel.refresh();
+            materialShopPanel.refresh();
         }
         partiesPanel.refresh();
         reportsPanel.refresh(currentWorkspace);

@@ -4,6 +4,7 @@ import com.spew.dao.AccountDao;
 import com.spew.dao.CategoryDao;
 import com.spew.dao.EntryDao;
 import com.spew.dao.JobDao;
+import com.spew.dao.MaterialShopDao;
 import com.spew.dao.PartyDao;
 import com.spew.dao.SmallWorkDao;
 import com.spew.db.Database;
@@ -214,5 +215,15 @@ class AccountsTest {
         assertFalse(job.isVisibleWithinDays(2, java.time.LocalDate.of(2026, 12, 23)));
         assertTrue(job.isVisibleWithinDays(7, java.time.LocalDate.of(2026, 12, 27)));
         assertFalse(job.isVisibleWithinDays(7, java.time.LocalDate.of(2026, 12, 28)));
+
+        // Raw Material Shop ledger: ₹10,000 bill, ₹4,000 paid => ₹6,000 balance to pay
+        MaterialShopDao shopDao = new MaterialShopDao(db);
+        Party shop = partyDao.findOrCreate("Lakshmi Steels", "Supplier");
+        shopDao.addBill("2026-12-26", shop.getId(), Money.parsePaise("10000"), null, "Inv 42");
+        shopDao.addPayment("2026-12-27", shop.getId(), Money.parsePaise("4000"), PaidFrom.CASH_IN_HAND, officeCash.getId(), null, "Part pay");
+        var shopSummaries = shopDao.getShopSummaries();
+        assertEquals(1, shopSummaries.size());
+        assertEquals(Money.parsePaise("4000"), shopSummaries.get(0).totalPaidPaise());
+        assertEquals(Money.parsePaise("6000"), shopSummaries.get(0).balanceToPayPaise());
     }
 }
